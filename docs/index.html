@@ -55,7 +55,9 @@
   #statusSub{font-size:12.5px;color:#8b96a9;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
   /* ---------- coach ---------- */
-  .coach-bar{display:flex;align-items:flex-start;gap:10px;margin-bottom:10px}
+  .coach-bar{display:flex;align-items:flex-start;gap:10px;margin-bottom:10px;
+    transition:transform .46s cubic-bezier(.25,.9,.3,1), opacity .32s ease}
+  .coach-bar.roll{transform:translateX(calc(-100% - 40px));opacity:0}
   .coach-avatar{width:46px;height:46px;border-radius:50%;object-fit:cover;flex:none;
     border:2px solid #6f9352;background:#10161f;box-shadow:0 8px 18px -10px rgba(0,0,0,.9)}
   .coach-bubble{position:relative;flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;
@@ -65,7 +67,9 @@
     background:#1a212c;border-left:1px solid #2b3446;border-bottom:1px solid #2b3446;transform:rotate(45deg)}
   .coach-tag{align-self:flex-start;font-size:9.5px;letter-spacing:.12em;text-transform:uppercase;
     font-weight:650;color:#9fb0c6;background:#202a38;border:1px solid #2f3b4e;border-radius:999px;padding:1px 7px}
-  .coach-line{font-size:12.8px;line-height:1.45;color:#dde5f1}
+  .coach-line{position:relative;font-size:12.8px;line-height:1.45;color:#dde5f1}
+  .coach-sizer{visibility:hidden}
+  #coachText{position:absolute;inset:0}
   .coach-bar[data-kind="best"] .coach-tag,
   .coach-bar[data-kind="brilliant"] .coach-tag{color:#b6f2d8;background:#1c3a2e;border-color:#2f6a52}
   .coach-bar[data-kind="excellent"] .coach-tag,
@@ -127,6 +131,9 @@
 
   .threat{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1;overflow:visible}
   .threat line{stroke:rgba(218,38,38,.55);stroke-width:.17;stroke-linecap:round}
+  .hint-arrow{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3;overflow:visible}
+  .hint-arrow line{stroke:rgba(255,196,64,.95);stroke-width:.2;stroke-linecap:round;
+    filter:drop-shadow(0 0 2px rgba(0,0,0,.45))}
 
   .pieces{position:absolute;inset:0;pointer-events:none;z-index:2}
   .piece{
@@ -323,7 +330,7 @@
         <img class="coach-avatar" src="IMG_7936.png" alt="Coach" draggable="false">
         <div class="coach-bubble">
           <span class="coach-tag" id="coachTag" hidden>Coach</span>
-          <div class="coach-line" id="coachText">Hello! Make a move and I will tell you what I think.</div>
+          <div class="coach-line"><span class="coach-sizer" id="coachSizer" aria-hidden="true">Hello! Make a move and I will tell you what I think.</span><span id="coachText">Hello! Make a move and I will tell you what I think.</span></div>
         </div>
       </div>
 
@@ -351,6 +358,14 @@
               </marker>
             </defs>
           </svg>
+          <svg class="hint-arrow" id="hintLayer" viewBox="0 0 8 8" preserveAspectRatio="none" aria-hidden="true">
+            <defs>
+              <marker id="hintHead" viewBox="0 0 10 10" refX="9" refY="5"
+                markerWidth="2.8" markerHeight="2.8" orient="auto">
+                <path d="M0,0 L10,5 L0,10 z" fill="rgba(255,196,64,.95)"></path>
+              </marker>
+            </defs>
+          </svg>
           <div class="pieces" id="pieces"></div>
           <div class="result-overlay" id="resultOverlay" hidden>
             <div class="confetti" id="confetti" aria-hidden="true"></div>
@@ -371,6 +386,7 @@
       <div class="controls">
         <button class="primary" id="newBtn"><span class="ms">refresh</span> New game</button>
         <button id="undoBtn"><span class="ms">undo</span> Undo</button>
+        <button id="hintBtn" hidden><span class="ms">lightbulb</span> Hint</button>
         <button id="flipBtn"><span class="ms">swap_vert</span> Flip board</button>
         <span class="grow"></span>
         <button id="saveBtn"><span class="ms">save</span> Save game</button>
@@ -1007,6 +1023,8 @@
     legalTargets = [];
     liveGen += 1;
     setCoach('', '', '');
+    clearHint();
+    autoSave();
     prefetchFen = '';
     openingSaid = '';
     for (const btn of $('#modeSeg').querySelectorAll('button')) {
@@ -1575,8 +1593,32 @@
 
   /* ======================= coach bar ======================= */
   let coachMsg = '', coachKind = '', coachTag = '';
+  let coachShown = '';
+  let typeTimer = null;
+  let hintOpen = false;
+  let hintTimer = null;
 
-  function coachVisible() { return coachOn() || mode === 'review'; }
+  function coachVisible() { return coachOn() || mode === 'review' || hintOpen; }
+
+  function stopTyping() {
+    if (typeTimer) { clearInterval(typeTimer); typeTimer = null; }
+  }
+
+  // About 0.1 s per letter, like a typewriter.
+  function typeInto(el, text) {
+    stopTyping();
+    el.textContent = '';
+    if (!text) return;
+    let i = 0;
+    typeTimer = setInterval(() => {
+      i += 1;
+      el.textContent = text.slice(0, i);
+      if (i >= text.length) {
+        stopTyping();
+        afterCoachSpoke();
+      }
+    }, 100);
+  }
 
   function setCoach(text, kind, tag) {
     coachMsg = text || '';
@@ -1589,16 +1631,181 @@
     const bar = $('#coachBar');
     if (!bar) return;
     const show = coachVisible();
-    bar.hidden = !show;
-    if (!show) return;
+    if (!show) {
+      stopTyping();
+      coachShown = '';
+      bar.hidden = true;
+      return;
+    }
+    bar.hidden = false;
     const fallback = mode === 'review'
       ? 'Use the arrows to walk through the game. I will name every move.'
       : (live && live.result ? 'Good game. Want to look at it together?' : 'Your move. I will comment on it.');
-    $('#coachText').textContent = coachMsg || fallback;
+    const full = coachMsg || fallback;
     const tagEl = $('#coachTag');
     tagEl.hidden = !coachTag;
     tagEl.textContent = coachTag || 'Coach';
     bar.dataset.kind = coachKind;
+    if (full === coachShown) return;
+    coachShown = full;
+    $('#coachSizer').textContent = full;
+    typeInto($('#coachText'), full);
+  }
+
+  /* ======================= hint ======================= */
+  const HINT_LINES = {
+    mate: [
+      'The best move is {san}. It is mate in one.',
+      'Play {san}. That is checkmate right away.',
+      '{san} ends it: the king has no escape.',
+      'I see mate. The move is {san}.',
+      'There is a mate here. Play {san}.'
+    ],
+    promo: [
+      'The best move is {san}. Your pawn becomes a queen.',
+      'Play {san}. It promotes and the new queen decides the game.',
+      '{san} is best. A promotion gives you a big plus.',
+      'I would push with {san}. The pawn promotes.'
+    ],
+    fork: [
+      'The best move is {san}. It attacks two pieces at once.',
+      'Play {san}. It is a fork, so one piece must fall.',
+      '{san} is strongest. Two of their pieces are under attack.',
+      'I like {san}. It forks and wins material.'
+    ],
+    skewer: [
+      'The best move is {san}. It lines two pieces up on one line.',
+      'Play {san}. It is a skewer; the piece behind cannot escape.',
+      '{san} is strongest. Something valuable sits behind the front piece.',
+      'I like {san}. It skewers and wins material.'
+    ],
+    capture: [
+      'The best move is {san}. It wins a {piece}.',
+      'Play {san}. A {piece} is free to take.',
+      '{san} is best. You can win their {piece}.',
+      'I would take with {san}. The {piece} is hanging.'
+    ],
+    capturePawn: [
+      'The best move is {san}. It picks up a pawn.',
+      'Play {san}. You win a pawn and keep your position tidy.',
+      '{san} is best. A free pawn is a free pawn.',
+      'I would take the pawn with {san}.'
+    ],
+    check: [
+      'The best move is {san}. It gives check and keeps the initiative.',
+      'Play {san}. It checks the king, so they must react.',
+      '{san} is strongest. The check wins you time.',
+      'I like {san}. It puts the king in check.'
+    ],
+    quiet: [
+      'The best move is {san}. It improves your position.',
+      'I would play {san}. The engine likes it best.',
+      '{san} is the top choice here.',
+      'Play {san}. It is the strongest move on the board.',
+      'The engine points to {san}. It keeps your pieces active.',
+      '{san} is best. Nothing is forced yet, so keep it simple.'
+    ]
+  };
+
+  let hintPos = '', hintStage = 0, hintMove = null, hintBusy = false;
+
+  function hintText(st, mv, san) {
+    const after = makeMove(st, mv);
+    const ev = moveEvents(st, after, mv);
+    const piece = PIECE_NAME[(mv.captured && mv.captured.t) || mv.piece.t] || 'piece';
+    let pool = HINT_LINES.quiet;
+    if (ev.mate) pool = HINT_LINES.mate;
+    else if (ev.promo) pool = HINT_LINES.promo;
+    else if (ev.fork) pool = HINT_LINES.fork;
+    else if (ev.skewer) pool = HINT_LINES.skewer;
+    else if (mv.captured && (PIECE_VALUE[mv.captured.t] || 0) >= 300) pool = HINT_LINES.capture;
+    else if (ev.capture) pool = HINT_LINES.capturePawn;
+    else if (ev.check) pool = HINT_LINES.check;
+    return pickLine(pool)
+      .replace(/\{san\}/g, san)
+      .replace(/\{piece\}/g, piece);
+  }
+
+  // The coach rolls in from the left when the engine has no coach bar.
+  function openHintCoach(text) {
+    const bar = $('#coachBar');
+    hintOpen = true;
+    clearTimeout(hintTimer);
+    bar.classList.add('roll');
+    setCoach(text, 'info', 'Hint');
+    void bar.offsetWidth;
+    bar.classList.remove('roll');
+  }
+
+  function afterCoachSpoke() {
+    if (!hintOpen || coachOn() || mode !== 'live') return;
+    clearTimeout(hintTimer);
+    hintTimer = setTimeout(hideHintCoach, 4200);
+  }
+
+  function hideHintCoach() {
+    clearTimeout(hintTimer);
+    if (!hintOpen) return;
+    if (mode !== 'live' || opponent !== 'engine') {
+      hintOpen = false;
+      coachShown = '';
+      setCoach('', '', '');
+      return;
+    }
+    const bar = $('#coachBar');
+    bar.classList.add('roll');
+    hintTimer = setTimeout(() => {
+      hintOpen = false;
+      coachShown = '';
+      bar.classList.remove('roll');
+      setCoach('', '', '');
+    }, 470);
+  }
+
+  function clearHint() {
+    hintPos = '';
+    hintStage = 0;
+    hintMove = null;
+    hintBusy = false;
+    if (hintOpen) hideHintCoach();
+  }
+
+  async function useHint() {
+    if (mode !== 'live' || !live || live.result || hintBusy) return;
+    if (!engineOpponent()) return;
+    const st = currentState();
+    if (st.turn !== PLAYER_COLOR) { toast('Wait for your turn'); return; }
+    const fen = toFen(st);
+    if (fen !== hintPos) { hintPos = fen; hintStage = 0; hintMove = null; }
+    // A second hint on the same position points at the move with an arrow.
+    if (hintStage >= 1 && hintMove) {
+      hintStage = 2;
+      if (!coachOn()) hideHintCoach();
+      render();
+      return;
+    }
+    hintBusy = true;
+    updateButtons();
+    if (coachOn()) setCoach('Let me find the best move for you\u2026', 'info', 'Hint');
+    const ev = await evalState(st, 700, true);
+    hintBusy = false;
+    if (mode !== 'live' || !live || live.result) return;
+    if (toFen(currentState()) !== fen) return;
+    const legal = legalMoves(st);
+    const mv = ev && ev.best
+      ? legal.find(m => moveToUci(m) === ev.best)
+      : null;
+    updateButtons();
+    if (!mv) {
+      toast(analystFailed ? 'The engine is unavailable' : 'The engine is still thinking');
+      return;
+    }
+    hintMove = mv;
+    hintStage = 1;
+    const line = hintText(st, mv, toSAN(st, mv, legal));
+    if (coachOn()) setCoach(line, 'info', 'Hint');
+    else openHintCoach(line);
+    render();
   }
 
   /* ======================= live coach ======================= */
@@ -1841,6 +2048,7 @@
       if (k >= 0) mark(k, 'check');
     }
     drawThreats(st);
+    drawHintArrow();
     if (mode === 'live' && !live.result && !(engineOpponent() && st.turn === ENGINE_COLOR)) {
       for (let i = 0; i < 64; i++) {
         const p = st.board[i];
@@ -1880,6 +2088,25 @@
       line.setAttribute('marker-end', 'url(#threatHead)');
       svg.appendChild(line);
     }
+  }
+
+  // Draw the hint arrow from the piece to the square of the best move.
+  function drawHintArrow() {
+    const svg = $('#hintLayer');
+    if (!svg) return;
+    for (const line of svg.querySelectorAll('line')) line.remove();
+    if (mode !== 'live' || !hintMove || hintStage < 2 || !live) return;
+    if (hintPos !== toFen(currentState())) return;
+    const a = centerOf(hintMove.from), b = centerOf(hintMove.to);
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const len = Math.sqrt(dx * dx + dy * dy) || 1;
+    const line = document.createElementNS(SVG_NS, 'line');
+    line.setAttribute('x1', a.x);
+    line.setAttribute('y1', a.y);
+    line.setAttribute('x2', b.x - (dx / len) * 0.3);
+    line.setAttribute('y2', b.y - (dy / len) * 0.3);
+    line.setAttribute('marker-end', 'url(#hintHead)');
+    svg.appendChild(line);
   }
 
   function renderMoves() {
@@ -1956,6 +2183,10 @@
     $('#saveBtn').disabled = !hasMoves;
     $('#newBtn').disabled = false;
     $('#flipBtn').disabled = false;
+    const canHint = mode === 'live' && !live.result && engineOpponent();
+    const hintBtn = $('#hintBtn');
+    hintBtn.hidden = !canHint;
+    hintBtn.disabled = !canHint || hintBusy;
   }
 
   function render(instant) {
@@ -2072,6 +2303,9 @@
     live.ply = live.states.length - 1;
     selected = null;
     legalTargets = [];
+    clearHint();
+    autoSave();
+    renderHistory();
 
     const oc = outcome(next);
     if (oc.over) {
@@ -2127,6 +2361,8 @@
     reviewToken += 1;
     prefetchFen = '';
     openingSaid = '';
+    clearHint();
+    clearAuto();
     setCoach('', '', '');
     live = newLiveGame();
     mode = 'live';
@@ -2136,6 +2372,7 @@
     clearPieces();
     $('#reviewBar').hidden = true;
     render(true);
+    renderHistory();
   }
 
   function undo() {
@@ -2156,7 +2393,12 @@
     live.saved = false;
     selected = null;
     legalTargets = [];
+    hintPos = '';
+    hintStage = 0;
+    hintMove = null;
+    autoSave();
     render();
+    renderHistory();
     if (coachOn()) setCoach(pickLine(COACH_EVENT.undo), 'info', 'Undo');
   }
 
@@ -2164,9 +2406,75 @@
     flipped = !flipped;
     buildSquares();
     render(true);
+    autoSave();
   }
 
   /* ======================= history storage ======================= */
+  const AUTO_KEY = 'cjchess.live.v1';
+
+  function autoSave() {
+    try {
+      if (!live || !live.moves.length) { localStorage.removeItem(AUTO_KEY); return; }
+      localStorage.setItem(AUTO_KEY, JSON.stringify({
+        date: Date.now(),
+        opponent: opponent,
+        levelIndex: levelIndex,
+        flipped: flipped,
+        moves: live.moves.map(m => ({ from: m.from, to: m.to, promotion: m.promotion, san: m.san }))
+      }));
+    } catch (e) { /* storage full or blocked */ }
+  }
+
+  function clearAuto() {
+    try { localStorage.removeItem(AUTO_KEY); } catch (e) { /* storage blocked */ }
+  }
+
+  function loadAuto() {
+    try {
+      const data = JSON.parse(localStorage.getItem(AUTO_KEY) || 'null');
+      return data && Array.isArray(data.moves) ? data : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // Put the unfinished game back after a refresh.
+  function restoreAuto() {
+    const data = loadAuto();
+    if (!data || !data.moves.length) return false;
+    const states = replay({ moves: data.moves });
+    if (!states || states.length !== data.moves.length + 1) return false;
+    if (data.flipped && !flipped) {
+      flipped = true;
+      buildSquares();
+    }
+    if (data.opponent === 'engine' || data.opponent === 'coach') {
+      opponent = data.opponent;
+      if (typeof data.levelIndex === 'number') {
+        levelIndex = Math.max(0, Math.min(LEVELS.length - 1, data.levelIndex));
+      }
+      for (const btn of $('#modeSeg').querySelectorAll('button')) {
+        btn.classList.toggle('on', btn.dataset.opp === opponent);
+      }
+      $('#engineSettings').hidden = false;
+      syncLevelUI();
+      ensureEngine();
+      ensureAnalyst();
+      engineIdleLabel();
+    }
+    live = {
+      states: states,
+      moves: data.moves.map(m => ({ from: m.from, to: m.to, promotion: m.promotion || null, san: m.san })),
+      ply: states.length - 1,
+      result: null,
+      saved: false,
+      recordId: null
+    };
+    setCoach('Welcome back. We stopped after ' + live.moves.length + ' moves. The position is still here.',
+      'info', 'Saved');
+    return true;
+  }
+
   function loadGames() {
     try {
       const raw = localStorage.getItem(STORE_KEY);
@@ -2199,6 +2507,7 @@
     live.recordId = rec.id;
     games.unshift(rec);
     persist(games);
+    clearAuto();
     renderHistory();
     toast('Game saved to history');
   }
@@ -2237,7 +2546,38 @@
     const games = loadGames();
     const box = $('#history');
     box.innerHTML = '';
+    const onBoard = live && live.moves.length > 0 && !live.result;
+    if (onBoard) {
+      const row = document.createElement('div');
+      row.className = 'game-row';
+      const info = document.createElement('div');
+      info.className = 'game-info';
+      const title = document.createElement('div');
+      title.className = 'game-result';
+      title.textContent = 'In progress';
+      const reason = document.createElement('span');
+      reason.className = 'game-reason';
+      reason.textContent = ' \u00b7 on the board';
+      title.appendChild(reason);
+      const date = document.createElement('div');
+      date.className = 'game-date';
+      const n = Math.ceil(live.moves.length / 2);
+      date.textContent = n + (n === 1 ? ' move' : ' moves') + ' \u00b7 saved on this device';
+      info.append(title, date);
+      const actions = document.createElement('div');
+      actions.className = 'game-actions';
+      const rev = document.createElement('button');
+      rev.className = 'mini icon-only';
+      rev.append(icon('visibility'));
+      rev.title = 'Review the game on the board';
+      rev.setAttribute('aria-label', 'Review the game on the board');
+      rev.dataset.act = 'reviewLive';
+      actions.appendChild(rev);
+      row.append(info, actions);
+      box.appendChild(row);
+    }
     if (!games.length) {
+      if (onBoard) return;
       const e = document.createElement('div');
       e.className = 'empty';
       e.textContent = 'Finished games are saved here. Open one any time to review it.';
@@ -2304,7 +2644,22 @@
 
   function openReview(id) {
     const rec = loadGames().find(g => g.id === id);
-    if (!rec) return;
+    if (rec) startReview(rec);
+  }
+
+  function openLiveReview() {
+    if (!live || !live.moves.length) return;
+    if (live.result && live.recordId) { openReview(live.recordId); return; }
+    startReview(makeRecord(live.result ? live.result.result : 'In progress',
+      live.result ? live.result.reason : 'on the board'));
+  }
+
+  function startReview(rec) {
+    hintPos = '';
+    hintStage = 0;
+    hintMove = null;
+    hintBusy = false;
+    hintOpen = false;
     mode = 'review';
     selected = null;
     legalTargets = [];
@@ -2324,6 +2679,10 @@
     reviewToken += 1;
     mode = 'live';
     review = null;
+    hintPos = '';
+    hintStage = 0;
+    hintMove = null;
+    hintOpen = false;
     clearPieces();
     $('#reviewBar').hidden = true;
     setCoach('', '', '');
@@ -2407,7 +2766,9 @@
     const btn = e.target.closest('button[data-act]');
     if (!btn) return;
     const id = btn.dataset.id;
-    if (btn.dataset.act === 'review') {
+    if (btn.dataset.act === 'reviewLive') {
+      openLiveReview();
+    } else if (btn.dataset.act === 'review') {
       openReview(id);
     } else if (btn.dataset.act === 'delete') {
       if (!confirm('Delete this game from history?')) return;
@@ -2435,6 +2796,7 @@
     syncLevelUI();
     engineIdleLabel();
     if (engine && engineReady) engineSettings();
+    autoSave();
   });
 
   $('#resultNew').addEventListener('click', newGame);
@@ -2446,6 +2808,7 @@
 
   $('#newBtn').addEventListener('click', newGame);
   $('#undoBtn').addEventListener('click', undo);
+  $('#hintBtn').addEventListener('click', useHint);
   $('#flipBtn').addEventListener('click', flipBoard);
   $('#saveBtn').addEventListener('click', saveCurrent);
   promoOverlay.addEventListener('click', e => { if (e.target === promoOverlay) closePromotion(); });
@@ -2466,8 +2829,10 @@
   syncLevelUI();
   buildSquares();
   live = newLiveGame();
+  const restored = restoreAuto();
   renderHistory();
   render(true);
+  if (restored) maybeEngineMove();
 })();
 </script>
 </body>
