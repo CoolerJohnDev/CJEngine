@@ -1008,6 +1008,7 @@
     liveGen += 1;
     setCoach('', '', '');
     prefetchFen = '';
+    openingSaid = '';
     for (const btn of $('#modeSeg').querySelectorAll('button')) {
       btn.classList.toggle('on', btn.dataset.opp === opponent);
     }
@@ -1193,44 +1194,383 @@
     return mv ? toSAN(st, mv, legal) : uci;
   }
 
+  const PIECE_NAME = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
+
   const COACH_LINES = {
     best: [
       '{san} is the best move. Great find.',
       'Perfect. {san} is exactly what I would play.',
-      '{san} \u2014 top choice. You are playing well.'
+      '{san} \u2014 top choice. You are playing well.',
+      'Spot on. {san} is the strongest move here.',
+      'That is it. {san} keeps your whole advantage.',
+      '{san} is the engine pick. Nicely seen.',
+      'Yes, {san}. I had the same move in mind.',
+      'Top move. {san} leaves your opponent with no easy reply.'
     ],
     brilliant: [
       '{san} is brilliant! You gave material and it still works.',
-      'Wow, {san} is a brilliant sacrifice. I did not see that coming.'
+      'Wow, {san} is a brilliant sacrifice. I did not see that coming.',
+      'That is a brave {san}. I checked it twice and it holds.',
+      '{san} looks risky, but it is brilliant. Well judged.',
+      'A sacrifice! {san} is the only move that keeps the attack alive.'
     ],
     excellent: [
       '{san} is excellent. Almost the best move.',
-      'Very strong. {san} keeps every chance.'
+      'Very strong. {san} keeps every chance.',
+      '{san} is nearly the top choice. I like it a lot.',
+      'Great instinct. {san} is almost what the engine wants.',
+      'That is close to perfect. {san} gives you a clear game.',
+      '{san} works very well. Only a tiny detail separates it from the best.'
     ],
     good: [
       '{san} is a good move. Solid and safe.',
-      'I like {san}. It keeps your position healthy.'
+      'I like {san}. It keeps your position healthy.',
+      '{san} is a sound move. Nothing to worry about.',
+      'Good, sensible chess. {san} does the job.',
+      '{san} is fine. Your pieces stay active.',
+      'A useful move. {san} keeps the balance.',
+      'That is neat. {san} improves your position.',
+      '{san} is a normal, healthy move. Play on.'
     ],
     inaccuracy: [
       '{san} is a small inaccuracy. {best} was a little better.',
-      'Slightly loose. {san} works, but {best} was sharper.'
+      'Slightly loose. {san} works, but {best} was sharper.',
+      '{san} is not bad, just not the best. {best} was cleaner.',
+      'Small slip. {san} gives your opponent a little room.',
+      'I would prefer {best} here. {san} is a bit slow.',
+      '{san} is playable, but {best} kept more pressure.'
     ],
     mistake: [
       'Careful \u2014 {san} is a mistake. {best} was the move.',
-      '{san} gives away a little too much. Try {best} next time.'
+      '{san} gives away a little too much. Try {best} next time.',
+      'That is a mistake. {best} was the way to keep it level.',
+      '{san} lets your opponent back in. {best} was much safer.',
+      'Not this one. {san} costs ground; {best} was correct.',
+      '{san} is a real mistake. Watch that idea next time.'
     ],
     blunder: [
       'Oh no, {san} is a blunder. {best} keeps you in the game.',
-      'That one hurts. {san} loses material \u2014 {best} was much better.'
+      'That one hurts. {san} loses material \u2014 {best} was much better.',
+      'A blunder. {san} hands your opponent a big chance.',
+      '{san} is a serious error. {best} was the only safe move.',
+      'I have to be honest: {san} is a blunder. Let us look at {best}.',
+      'That move breaks your position. {san} is a blunder.'
+    ],
+    quiet: [
+      '{san} is fine. Nothing forced here yet.',
+      'A calm move. {san} keeps things tidy.',
+      'Quiet position. {san} is reasonable.',
+      'No tactics right now. {san} is a natural choice.',
+      '{san} is a quiet move. I am watching the centre.',
+      'That is a normal move. The game is still balanced.',
+      '{san} does not change much, but it is healthy.',
+      'Steady. {san} keeps your pieces working together.',
+      'A patient move. {san} is fine to play.',
+      'Nothing critical here. {san} is okay.'
     ]
   };
 
+  const COACH_EVENT = {
+    mate: [
+      'Checkmate! {san} ends the game. Beautiful work.',
+      'And that is mate. {san} finishes it cleanly.',
+      '{san} is checkmate. Great finish.',
+      'Mate! {san} leaves the king with no escape.',
+      'Game over: {san} is checkmate. Very well played.'
+    ],
+    castleK: [
+      'Castling short. {san} keeps your king safe and brings the rook in.',
+      '{san} is a healthy castle. Your king is safe now.',
+      'Good call. {san} tucks the king away.',
+      'Short castle. I like it \u2014 your king is comfy.'
+    ],
+    castleQ: [
+      'Castling long. {san} puts your king on the wing and the rook in the middle.',
+      '{san} is a bold long castle. Your king is safe and the rook is active.',
+      'Queenside castle. {san} gives you a lively rook.',
+      'Long castle. {san} keeps the king safe and connects the rooks.'
+    ],
+    check: [
+      '{san} is a check. Your opponent must react now.',
+      'A check with {san}. Good \u2014 you took the initiative.',
+      '{san} puts the king in check. Keep the pressure on.',
+      'Nice check. {san} forces a reply.',
+      '{san} is check. Small gain of time.'
+    ],
+    capture: [
+      '{san} wins a pawn. A clean little gain.',
+      'You took with {san}. That is a healthy capture.',
+      '{san} is a fair trade. Your position stays solid.',
+      'Good capture. {san} keeps the material even.',
+      '{san} picks up the pawn. Nothing lost there.'
+    ],
+    bigCapture: [
+      '{san} wins a {piece}! That is a big plus.',
+      'Excellent \u2014 {san} takes the {piece}.',
+      'You won a {piece} with {san}. Very nice.',
+      '{san} grabs the {piece}. Your opponent will feel that.'
+    ],
+    promo: [
+      '{san} promotes. A new queen on the board!',
+      'Your pawn became a queen with {san}. Strong.',
+      '{san} is a promotion. That should decide it.',
+      'Excellent \u2014 {san} brings a fresh queen.'
+    ],
+    fork: [
+      '{san} is a fork! You hit two pieces at once.',
+      'Lovely fork with {san}. Your opponent can only save one.',
+      '{san} attacks two targets. Something must fall.',
+      'That is a fork. {san} wins material.'
+    ],
+    skewer: [
+      '{san} is a skewer. The piece behind has nowhere to go.',
+      'Nice skewer. {san} lines them up on one ray.',
+      '{san} skewers the king. You will win the piece behind.',
+      'That is a skewer. {san} is a clever idea.'
+    ],
+    missedMate: [
+      'You had mate with {m}. {san} missed it \u2014 look for it next time.',
+      '{m} was checkmate. {san} lets the king slip away.',
+      'So close: {m} was mate. {san} is not.',
+      'There was a mate: {m}. {san} passes on it.'
+    ],
+    missedCapture: [
+      'You could have won a piece with {m}. {san} leaves it there.',
+      '{m} was a free piece. {san} misses the capture.',
+      'A big capture was waiting: {m}. {san} is slower.',
+      'Look at {m} next time \u2014 that wins material.'
+    ],
+    missedSkewer: [
+      '{m} was a strong skewer. {san} lets the chance go.',
+      'There was a skewer with {m}. {san} misses it.',
+      '{m} would have lined them up. {san} is quieter.'
+    ],
+    checkHint: [
+      'By the way, {m} gives check. Keep it in mind.',
+      'You also have a check with {m}. Worth a look.',
+      'There is a check here: {m}. Not always best, but useful.',
+      'Remember {m} is a check. It could win you a tempo.'
+    ],
+    inCheck: [
+      'You are in check. Move the king, block, or take the piece.',
+      'Check! Stay calm \u2014 three ways out: move, block, or capture.',
+      'Your king is in check. Look at every escape before you move.',
+      'You are checked. Do not rush; find the safest reply.',
+      'Check on your king. Deal with it first, then think about attack.'
+    ],
+    undo: [
+      'Took that move back. Try another idea.',
+      'Move undone. What else do you see?',
+      'Rewound one move. No rush \u2014 think it through.',
+      'Back we go. The position is yours again.',
+      'Undone. Sometimes a second look is the best move.',
+      'That move is gone. Take your time.'
+    ],
+    opening: [
+      'This is {opening}. A classic choice.',
+      'We are in {opening}. I like the look of this.',
+      '{opening} \u2014 a well known opening. Keep developing.',
+      'That makes it {opening}. Solid theory.'
+    ]
+  };
+
+  // Longest names first, so the most specific opening wins.
+  const OPENINGS = [
+    { seq: 'd4 d5 c4 e6', name: 'the Queen\u2019s Gambit Declined' },
+    { seq: 'd4 d5 c4 c6', name: 'the Slav Defence' },
+    { seq: 'd4 d5 c4 dxc4', name: 'the Queen\u2019s Gambit Accepted' },
+    { seq: 'd4 d5 c4', name: 'the Queen\u2019s Gambit' },
+    { seq: 'd4 Nf6 c4 g6 Nc3 Bg7', name: 'the King\u2019s Indian Defence' },
+    { seq: 'd4 Nf6 c4 e6 Nc3 Bb4', name: 'the Nimzo-Indian Defence' },
+    { seq: 'd4 Nf6 c4 e6', name: 'the Indian Defence' },
+    { seq: 'd4 Nf6 c4 c5', name: 'the Benoni Defence' },
+    { seq: 'd4 f5', name: 'the Dutch Defence' },
+    { seq: 'd4 d5', name: 'the Closed Game' },
+    { seq: 'd4', name: 'the Queen\u2019s Pawn opening' },
+    { seq: 'e4 e5 Nf3 Nc6 Bb5', name: 'the Ruy Lopez' },
+    { seq: 'e4 e5 Nf3 Nc6 Bc4', name: 'the Italian Game' },
+    { seq: 'e4 e5 Nf3 Nc6 d4', name: 'the Scotch Game' },
+    { seq: 'e4 e5 Nf3 Nf6', name: 'the Petrov Defence' },
+    { seq: 'e4 e5 Nf3 d6', name: 'the Philidor Defence' },
+    { seq: 'e4 e5 Nc3', name: 'the Vienna Game' },
+    { seq: 'e4 e5 f4', name: 'the King\u2019s Gambit' },
+    { seq: 'e4 e5 Bc4', name: 'the Bishop\u2019s Opening' },
+    { seq: 'e4 e5', name: 'the Open Game' },
+    { seq: 'e4 c5 Nf3 Nc6 d4', name: 'the Open Sicilian' },
+    { seq: 'e4 c5 Nf3 d6', name: 'the Sicilian Defence' },
+    { seq: 'e4 c5', name: 'the Sicilian Defence' },
+    { seq: 'e4 e6', name: 'the French Defence' },
+    { seq: 'e4 c6', name: 'the Caro-Kann Defence' },
+    { seq: 'e4 d5', name: 'the Scandinavian Defence' },
+    { seq: 'e4 Nf6', name: 'the Alekhine Defence' },
+    { seq: 'e4 d6', name: 'the Pirc Defence' },
+    { seq: 'e4 g6', name: 'the Modern Defence' },
+    { seq: 'e4', name: 'the King\u2019s Pawn opening' },
+    { seq: 'c4', name: 'the English Opening' },
+    { seq: 'Nf3', name: 'the R\u00e9ti Opening' },
+    { seq: 'b3', name: 'the Nimzo-Larsen Attack' },
+    { seq: 'f4', name: 'Bird\u2019s Opening' },
+    { seq: 'g3', name: 'the King\u2019s Fianchetto Opening' }
+  ];
+
   function pickLine(list) { return list[Math.floor(Math.random() * list.length)]; }
 
-  function coachLineFor(grade, san, before) {
-    const best = bestSanOf(before, grade.bestUci);
-    const tpl = pickLine(COACH_LINES[grade.label] || COACH_LINES.good);
-    return tpl.replace('{san}', san).replace('{best}', best || 'another move');
+  // Every square the piece on `from` attacks, for the side `color`.
+  function pieceAttacks(board, from) {
+    const p = board[from], out = [];
+    if (!p) return out;
+    const r = from >> 3, c = from & 7;
+    const add = (rr, cc) => {
+      if (rr < 0 || rr > 7 || cc < 0 || cc > 7) return;
+      out.push(rr * 8 + cc);
+    };
+    if (p.t === 'p') {
+      const dir = p.c === 'w' ? -1 : 1;
+      add(r + dir, c - 1);
+      add(r + dir, c + 1);
+    } else if (p.t === 'n') {
+      for (const [dr, dc] of KNIGHT_DIRS) add(r + dr, c + dc);
+    } else if (p.t === 'k') {
+      for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) if (dr || dc) add(r + dr, c + dc);
+    } else {
+      const dirs = p.t === 'b' ? BISH_DIRS : p.t === 'r' ? ROOK_DIRS : ROOK_DIRS.concat(BISH_DIRS);
+      for (const [dr, dc] of dirs) {
+        let rr = r + dr, cc = c + dc;
+        while (rr >= 0 && rr < 8 && cc >= 0 && cc < 8) {
+          const sq = rr * 8 + cc;
+          out.push(sq);
+          if (board[sq]) break;
+          rr += dr; cc += dc;
+        }
+      }
+    }
+    return out;
+  }
+
+  // True when the piece that just moved lines up a big piece behind the king.
+  function skewerOf(after, mv) {
+    const piece = after.board[mv.to];
+    if (!piece || (piece.t !== 'b' && piece.t !== 'r' && piece.t !== 'q')) return null;
+    const enemy = other(piece.c);
+    const dirs = piece.t === 'b' ? BISH_DIRS : piece.t === 'r' ? ROOK_DIRS : ROOK_DIRS.concat(BISH_DIRS);
+    for (const [dr, dc] of dirs) {
+      let rr = (mv.to >> 3) + dr, cc = (mv.to & 7) + dc;
+      const line = [];
+      while (rr >= 0 && rr < 8 && cc >= 0 && cc < 8) {
+        const sq = rr * 8 + cc, p2 = after.board[sq];
+        if (p2) {
+          if (p2.c !== enemy) break;
+          line.push(p2);
+          if (line.length === 2) break;
+        }
+        rr += dr; cc += dc;
+      }
+      if (line.length === 2) {
+        const front = line[0], back = line[1];
+        const fv = PIECE_VALUE[front.t] || 0, bv = PIECE_VALUE[back.t] || 0;
+        if ((front.t === 'k' && bv >= 300) || (fv >= 500 && bv >= 300)) return front;
+      }
+    }
+    return null;
+  }
+
+  function moveEvents(before, after, mv) {
+    const ev = {
+      mate: false, check: inCheck(after), castle: mv.castle || '',
+      capture: mv.captured ? mv.captured.t : '', promo: mv.promotion || '',
+      fork: false, skewer: false
+    };
+    if (ev.check && legalMoves(after).length === 0) ev.mate = true;
+    const hits = pieceAttacks(after.board, mv.to)
+      .filter(sq => { const p = after.board[sq]; return p && p.c !== mv.piece.c && (PIECE_VALUE[p.t] || 0) >= 300; });
+    ev.fork = hits.length >= 2 || (ev.check && hits.length >= 1);
+    ev.skewer = !!skewerOf(after, mv);
+    return ev;
+  }
+
+  // What the player could have played instead: mate, a free piece, a skewer.
+  function chancesIn(st) {
+    const legal = legalMoves(st);
+    const out = { mate: '', capture: '', skewer: '' };
+    for (const m of legal) {
+      if (out.mate && out.capture && out.skewer) break;
+      const nx = makeMove(st, m);
+      const checking = inCheck(nx);
+      if (!out.mate && checking && legalMoves(nx).length === 0) out.mate = toSAN(st, m, legal);
+      if (!out.capture && m.captured && (PIECE_VALUE[m.captured.t] || 0) >= 300 &&
+          !isAttacked(nx.board, m.to, nx.turn)) {
+        out.capture = toSAN(st, m, legal);
+      }
+      if (!out.skewer && checking && skewerOf(nx, m)) out.skewer = toSAN(st, m, legal);
+    }
+    return out;
+  }
+
+  // One legal check, used for a friendly nudge during quiet positions.
+  function checkChance(st) {
+    const legal = legalMoves(st);
+    for (const m of legal) {
+      if (inCheck(makeMove(st, m))) return toSAN(st, m, legal);
+    }
+    return '';
+  }
+
+  function openingLine() {
+    if (!live || !live.moves.length) return '';
+    const seq = live.moves.map(m => m.san.replace(/[+#]$/, '')).join(' ');
+    let name = '';
+    for (const o of OPENINGS) {
+      if (seq === o.seq || seq.indexOf(o.seq + ' ') === 0) { name = o.name; break; }
+    }
+    if (!name || name === openingSaid) return '';
+    openingSaid = name;
+    return ' ' + pickLine(COACH_EVENT.opening).replace('{opening}', name);
+  }
+
+  // Build one coach sentence for a move. Events win over plain grades.
+  function coachComment(before, after, mv, grade, san) {
+    const best = bestSanOf(before, grade.bestUci) || 'another move';
+    const ev = moveEvents(before, after, mv);
+    const fill = tpl => tpl
+      .replace(/\{san\}/g, san)
+      .replace(/\{best\}/g, best)
+      .replace(/\{piece\}/g, PIECE_NAME[(ev.capture || mv.piece.t)] || 'piece');
+    const weak = grade.label === 'inaccuracy' || grade.label === 'mistake' || grade.label === 'blunder';
+
+    if (ev.mate) return { text: fill(pickLine(COACH_EVENT.mate)), kind: 'best', tag: 'Mate' };
+    if (grade.label === 'brilliant') return { text: fill(pickLine(COACH_LINES.brilliant)), kind: 'brilliant', tag: 'Brilliant' };
+    if (weak) {
+      const ch = chancesIn(before);
+      if (ch.mate) return { text: fill(pickLine(COACH_EVENT.missedMate).replace(/\{m\}/g, ch.mate)), kind: grade.label, tag: 'Missed mate' };
+      if (ch.capture && Math.random() < 0.6) {
+        return { text: fill(pickLine(COACH_EVENT.missedCapture).replace(/\{m\}/g, ch.capture)), kind: grade.label, tag: LABEL_TAG[grade.label] };
+      }
+      if (ch.skewer && Math.random() < 0.5) {
+        return { text: fill(pickLine(COACH_EVENT.missedSkewer).replace(/\{m\}/g, ch.skewer)), kind: grade.label, tag: LABEL_TAG[grade.label] };
+      }
+      return { text: fill(pickLine(COACH_LINES[grade.label])), kind: grade.label, tag: LABEL_TAG[grade.label] };
+    }
+
+    const kind = grade.label;
+    if (ev.castle) {
+      return { text: fill(pickLine(ev.castle === 'K' ? COACH_EVENT.castleK : COACH_EVENT.castleQ)), kind, tag: 'Castled' };
+    }
+    if (ev.skewer) return { text: fill(pickLine(COACH_EVENT.skewer)), kind, tag: 'Skewer' };
+    if (ev.promo) return { text: fill(pickLine(COACH_EVENT.promo)), kind, tag: 'Promotion' };
+    if (ev.fork) return { text: fill(pickLine(COACH_EVENT.fork)), kind, tag: 'Fork' };
+    if (ev.check) return { text: fill(pickLine(COACH_EVENT.check)), kind, tag: 'Check' };
+    if (ev.capture) {
+      const big = (PIECE_VALUE[ev.capture] || 0) >= 300;
+      return { text: fill(pickLine(big ? COACH_EVENT.bigCapture : COACH_EVENT.capture)), kind, tag: 'Capture' };
+    }
+    if (Math.random() < 0.3) {
+      const chk = checkChance(before);
+      if (chk) return { text: fill(pickLine(COACH_EVENT.checkHint).replace(/\{m\}/g, chk)), kind, tag: 'Hint' };
+    }
+    if (grade.label !== 'best' && Math.random() < 0.45) {
+      return { text: fill(pickLine(COACH_LINES.quiet)), kind, tag: LABEL_TAG[grade.label] };
+    }
+    return { text: fill(pickLine(COACH_LINES[grade.label] || COACH_LINES.good)), kind, tag: LABEL_TAG[grade.label] };
   }
 
   /* ======================= coach bar ======================= */
@@ -1264,6 +1604,7 @@
   /* ======================= live coach ======================= */
   let prefetchFen = '';
   let liveGen = 0;
+  let openingSaid = '';
 
   // Warm up an answer for every legal move while the player thinks.
   function schedulePrefetch() {
@@ -1294,15 +1635,37 @@
     if (gen !== liveGen || mode !== 'live' || !live) return;
     const a1 = pair[0], a2 = pair[1];
     if (!mine) {
-      // Only big engine mistakes replace the note about your own move.
+      // A check on your king always deserves a word.
+      if (inCheck(after) && after.turn === PLAYER_COLOR) {
+        setCoach(pickLine(COACH_EVENT.inCheck), 'info', 'Check');
+        return;
+      }
+      // Otherwise only big engine mistakes replace the note about your own move.
       const enemy = a1 && a2 && mv ? gradeMove(before, after, mv, a1, a2) : null;
       if (!enemy) return;
+      const who = before.turn === 'w' ? 'White' : 'Black';
       if (enemy.label === 'blunder') {
-        setCoach('Black just blundered with ' + rec.san + '. Look for your best reply.', 'blunder', 'Chance');
+        setCoach(pickLine([
+          who + ' just blundered with ' + rec.san + '. Look for your best reply.',
+          'A gift: ' + rec.san + ' is a blunder by ' + who + '. Take your time now.',
+          'That is a big slip from ' + who + ' (' + rec.san + '). There is something here.',
+          who + ' went wrong with ' + rec.san + '. Find the punishment.'
+        ]), 'blunder', 'Chance');
       } else if (enemy.label === 'mistake') {
-        setCoach('Black slipped with ' + rec.san + '. There may be a better plan for you now.', 'mistake', 'Chance');
+        setCoach(pickLine([
+          who + ' slipped with ' + rec.san + '. There may be a better plan for you now.',
+          rec.san + ' is not accurate from ' + who + '. Look for the quiet improvement.',
+          'A small gift from ' + who + '. Your position looks brighter after ' + rec.san + '.',
+          who + ' made a mistake. Check your checks and captures.'
+        ]), 'mistake', 'Chance');
       } else if (enemy.label === 'brilliant') {
-        setCoach('Black found a brilliant ' + rec.san + '. Stay careful.', 'brilliant', 'Watch');
+        setCoach(pickLine([
+          who + ' found a brilliant ' + rec.san + '. Stay careful.',
+          'A clever sacrifice from ' + who + ' (' + rec.san + '). Defend well.',
+          rec.san + ' is brilliant from ' + who + '. Do not panic \u2014 find the best defence.'
+        ]), 'brilliant', 'Watch');
+      } else if (enemy.label === 'best' && (rec.san === 'O-O' || rec.san === 'O-O-O')) {
+        setCoach(rec.san + ' is a good castle from ' + who + '. Your turn.', 'info', 'Note');
       }
       return;
     }
@@ -1312,7 +1675,8 @@
     }
     const grade = gradeMove(before, after, mv, a1, a2);
     if (!grade) return;
-    setCoach(coachLineFor(grade, rec.san, before), grade.label, LABEL_TAG[grade.label]);
+    const line = coachComment(before, after, mv, grade, rec.san);
+    setCoach(line.text + openingLine(), line.kind, line.tag);
   }
 
   /* ======================= review analysis ======================= */
@@ -1762,6 +2126,7 @@
     liveGen += 1;
     reviewToken += 1;
     prefetchFen = '';
+    openingSaid = '';
     setCoach('', '', '');
     live = newLiveGame();
     mode = 'live';
@@ -1792,6 +2157,7 @@
     selected = null;
     legalTargets = [];
     render();
+    if (coachOn()) setCoach(pickLine(COACH_EVENT.undo), 'info', 'Undo');
   }
 
   function flipBoard() {
